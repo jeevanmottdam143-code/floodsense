@@ -1,0 +1,51 @@
+import {useEffect,useRef,useState} from 'react'
+import L from 'leaflet'
+import Panels from './Panels.jsx'
+import {BarChart,Bar,XAxis,YAxis,Tooltip,ResponsiveContainer,Cell} from 'recharts'
+const COLOR={Low:'#34d399',Moderate:'#fbbf24',High:'#fb923c',Critical:'#f43f5e'}
+const ICON={Hospital:'🏥',School:'🏫',Shelter:'⛺',Commercial:'🏬',Residential:'🏠'}
+const get=u=>fetch(u).then(r=>r.json())
+export default function App(){
+  const [rain,setRain]=useState(0),[zones,setZones]=useState([]),[bld,setBld]=useState([]),
+        [alerts,setAlerts]=useState([]),[dash,setDash]=useState({}),[msg,setMsg]=useState('')
+  const mapRef=useRef(),layer=useRef()
+  const load=async()=>{setZones(await get('/api/zones'));setBld(await get('/api/buildings'));
+    setAlerts(await get('/api/alerts'));setDash(await get('/api/dashboard'))}
+  useEffect(()=>{load();const m=L.map('map').setView([12.975,77.592],13)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(m)
+    layer.current=L.layerGroup().addTo(m);mapRef.current=m;return()=>m.remove()},[])
+  useEffect(()=>{if(!layer.current)return;layer.current.clearLayers()
+    zones.forEach(z=>L.circle([z.lat,z.lon],{radius:450,color:COLOR[z.level],weight:2,fillOpacity:.4})
+      .bindPopup(`<b>${z.name}</b><br>${z.level} risk · score ${z.score}`).addTo(layer.current))},[zones])
+  const apply=async()=>{const r=await fetch('/api/rainfall',{method:'POST',headers:{'Content-Type':'application/json',
+    Authorization:'Bearer '+(window.FS_TOKEN||'')},body:JSON.stringify({intensity:+rain})})
+    setMsg(r.ok?'Reading applied':r.status===401?'Login as weather/city officer below to apply':'Not allowed');load()}
+  const atRisk=bld.filter(b=>['High','Critical'].includes(b.level))
+  const lvl=rain>=75?'Critical':rain>=50?'High':rain>=25?'Moderate':'Low'
+  const sorted=[...zones].sort((a,b)=>b.score-a.score)
+  const Stat=(ic,v,l)=><div className="card stat"><div className="ic">{ic}</div><div><b>{v??'–'}</b><small>{l}</small></div></div>
+  return <>
+  <div className="hero"><div className="in"><div className="logo"><span className="ic">🌊</span><div><h1>FloodSense</h1><small>Urban Flood Prediction &amp; Emergency Intelligence</small></div></div>
+    <div className="live"><i/>Live · simulated estimates</div></div>
+    <svg className="wave" viewBox="0 0 1200 34" preserveAspectRatio="none"><path d="M0 17 Q150 0 300 17 T600 17 T900 17 T1200 17 V34 H0Z" fill="#06121f"/></svg></div>
+  <div className="wrap">
+  <div className="stats">{Stat('🌧️',dash.rain_now,'Rain now (mm/hr)')}{Stat('💧',dash.rain_total,'Accumulated (mm)')}{Stat('⚠️',dash.zones_high,'High-risk zones')}{Stat('🏢',dash.buildings_at_risk,'Buildings at risk')}</div>
+  <div className="grid">
+    <div className="card"><h3>🗺️ Intelligence Map</h3><div id="map"/>
+      <div className="legend">{Object.keys(COLOR).map(k=><span key={k} style={{'--c':COLOR[k]}}>{k}</span>)}</div></div>
+    <div className="col">
+      <div className={'card '+lvl}><h3>🌦️ Rainfall simulator</h3><div className="gauge">{rain} <small>mm/hr</small></div>
+        <input type="range" min="0" max="150" value={rain} onChange={e=>setRain(e.target.value)}/>
+        <div className="row"><span className={'badge '+lvl}>{lvl} intensity</span><button className="pri" onClick={apply}>Apply reading</button></div><small>{msg||'Officer login required to apply'}</small></div>
+      <div className="card"><h3>📊 Zone risk</h3>
+        {sorted.map(z=><div key={z.id} className={'zone '+z.level}><div className="t"><span>{z.name}</span><span className={'badge '+z.level}>{z.level} · {z.score}</span></div>
+          <div className="bar"><i style={{width:z.score+'%'}}/></div></div>)}</div></div></div>
+  <div className="two">
+    <div className="card"><h3>🏥 Vulnerable buildings</h3>{!atRisk.length&&<div className="empty">No buildings at high risk right now.</div>}
+      {atRisk.map(b=><div className="row" key={b.id}><span>{ICON[b.type]||'🏢'} {b.name} <small>· {b.zone}</small></span><span className={'badge '+b.level}>{b.level}</span></div>)}</div>
+    <div className="card"><h3>🚨 Emergency alerts</h3>{!alerts.length&&<div className="empty">No active alerts.</div>}
+      {alerts.slice(0,6).map((a,i)=><div className="row" key={i}><span>{a.zone} <small>· {a.time.slice(11,16)} UTC</small></span><span className={'badge '+a.level}>{a.level}</span></div>)}
+      {zones.length>0&&<div style={{height:110,marginTop:8}}><ResponsiveContainer><BarChart data={sorted}><XAxis dataKey="name" hide/><YAxis hide domain={[0,100]}/><Tooltip/>
+        <Bar dataKey="score" radius={4}>{sorted.map((z,i)=><Cell key={i} fill={COLOR[z.level]}/>)}</Bar></BarChart></ResponsiveContainer></div>}</div></div>
+  <div style={{marginTop:12}}><Panels reload={load}/></div></div></>
+}
